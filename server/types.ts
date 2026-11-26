@@ -1,0 +1,11 @@
+export type Variable = { id: string; key: string; value: string; secret: boolean; enabled: boolean };
+export type Entry = { id: string; key: string; value: string; enabled: boolean; file?: boolean };
+export type Auth = { type: "none" | "basic" | "bearer" | "apikey" | "oauth2" | "unsupported"; username: string; password: string; token: string; key: string; value: string; location: "header" | "query"; oauthFlow: "client_credentials" | "authorization_code" | "password"; oauthClientAuthentication?: "body" | "header"; oauthAutoToken?: boolean; oauthExpiresAt?: number; oauthTokenContext?: string; authorizationUrl: string; tokenUrl: string; clientId: string; clientSecret: string; scope: string; unsupportedType?: string };
+export type RequestAuth = Omit<Auth, "type"> & { type: Auth["type"] | "inherit" };
+export type RequestItem = { id: string; name: string; collectionId: string; folder: string; method: string; url: string; params: Entry[]; headers: Entry[]; bodyType: "none" | "json" | "text" | "urlencoded" | "formdata"; body: string; form: Entry[]; auth: RequestAuth; skipTlsVerification?: boolean };
+export type Collection = { id: string; name: string; description?: string; variables: Variable[]; folders: string[]; auth?: Auth };
+export type Environment = { id: string; name: string; variables: Variable[] };
+export type HistoryItem = { id: string; requestName: string; method: string; at: string; duration: number; status: string };
+export type State = { collections: Collection[]; requests: RequestItem[]; globals: Variable[]; environments: Environment[]; activeEnvironmentId: string; history: HistoryItem[]; settings?: { skipTlsVerification: boolean } };
+export type ResponseData = { status: number; statusText: string; headers: [string, string][]; body: string; duration: number };
+export type Attachment = { name: string; data: string };

@@ -59,7 +59,7 @@ export async function main(background = process.argv.includes("--background"), l
   const port = process.env.POSTWOMAN_PORT ? Number(process.env.POSTWOMAN_PORT) : 48372;
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("POSTWOMAN_PORT deve ser uma porta entre 1024 e 65535.");
   const stopped = restartExisting ? await requestShutdown(port, token) : false;
-  const app = createApp(storage, token, path.join(__dirname, "../dist"), openExternal);
+  const app = createApp(storage, token, path.join(__dirname, "../dist"), openExternal, { autoStopOnClose: process.env.POSTWOMAN_AUTO_STOP !== "0" });
   const listenOnce = () => new Promise<boolean>((resolve, reject) => {
     const onError = (error: NodeJS.ErrnoException) => {
       if (error.code === "EADDRINUSE") resolve(false);

@@ -249,6 +249,33 @@ function App() {
   }, []);
 
   useEffect(() => {
+    const clientId = id();
+    let disconnected = false;
+    const connect = () => {
+      disconnected = false;
+      void api.clientConnect(clientId).catch(() => {});
+    };
+    const disconnect = () => {
+      if (disconnected) return;
+      disconnected = true;
+      api.clientDisconnect(clientId);
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) connect();
+    };
+    connect();
+    window.addEventListener("pagehide", disconnect);
+    window.addEventListener("unload", disconnect);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("pagehide", disconnect);
+      window.removeEventListener("unload", disconnect);
+      window.removeEventListener("pageshow", onPageShow);
+      disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
     if (openMenu === null) return;
     const onPointerDown = (event: MouseEvent) => {
       if (event.target instanceof Element && event.target.closest(".collection-menu, .request-menu")) return;
@@ -648,7 +675,7 @@ function App() {
 
   return <VariableHoverContext.Provider value={variableHoverCtx}><div className={`app${busy ? " busy" : ""}${resizing === "col" ? " resizing-col" : resizing === "row" ? " resizing-row" : ""}`} style={{ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties}>
     <header className="topbar">
-      <div className="brand"><img src="/icon-192.png?v=3" alt="" /><h1>Postwoman</h1><span className="brand-divider" /><span className="workspace-label">Workspace local</span></div>
+      <div className="brand"><img src="/icon-192.png?v=4" alt="" /><h1>Postwoman</h1><span className="brand-divider" /><span className="workspace-label">Workspace local</span></div>
       <div className="top-actions">
         <span className="local-badge"><span /> Dados locais</span>
         {installPrompt && <button className="install-button" onClick={() => action(async () => { await installPrompt.prompt(); await installPrompt.userChoice; setInstallPrompt(null); })}>Instalar aplicativo</button>}
@@ -968,7 +995,7 @@ function App() {
         <section className="response-panel"><div className="response-heading"><h2>Resposta</h2>{response && <div className="response-actions"><span className="response-status">{response.status} {response.statusText} <span>·</span> {response.duration} ms</span><button onClick={() => action(async () => { if (!navigator.clipboard) throw new Error("Área de transferência indisponível neste navegador."); await navigator.clipboard.writeText(formattedResponse); setMessage("Conteúdo da resposta copiado."); })}>Copiar conteúdo</button></div>}</div>
           {sending ? <div className="response-empty" role="status"><span className="loading-spinner" aria-hidden="true" /><strong>Enviando requisição...</strong><p>Aguardando resposta do servidor.</p></div> : response ? <><details><summary>Headers da resposta</summary><pre>{response.headers.map(([k, v]) => `${k}: ${v}`).join("\n")}</pre></details><pre className="response-body" aria-label="Corpo da resposta">{formattedResponse}</pre></> : <div className="response-empty"><span className="response-symbol">↗</span><strong>Pronto para enviar</strong><p>Envie uma requisição para visualizar a resposta aqui.</p></div>}
         </section>
-      </> : <div className="empty"><img className="welcome-icon" src="/icon-512.png?v=3" alt="" /><span className="eyebrow">SEU WORKSPACE DE API</span><h2>Suas APIs, no seu computador.</h2><p>Organize, envie e explore suas requisições em um só lugar.</p></div>}
+      </> : <div className="empty"><img className="welcome-icon" src="/icon-512.png?v=4" alt="" /><span className="eyebrow">SEU WORKSPACE DE API</span><h2>Suas APIs, no seu computador.</h2><p>Organize, envie e explore suas requisições em um só lugar.</p></div>}
       </div>
     </main>
     <footer className="statusbar"><span><span className="status-dot" /> Servidor local</span><span>Postwoman · workspace privado · Desenvolvido por Rodrigo Barreto</span></footer>

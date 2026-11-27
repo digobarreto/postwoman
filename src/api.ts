@@ -57,5 +57,20 @@ export const api = {
     }
     return request<ResponseData>("send", { id, attachments });
   },
-  oauthToken: (id: string, scope?: "collection") => request<State>("oauth", { id, scope })
+  oauthToken: (id: string, scope?: "collection") => request<State>("oauth", { id, scope }),
+  clientConnect: (clientId: string) => request<{ ok: boolean; clients: number }>("client/connect", { clientId }),
+  clientDisconnect: (clientId: string) => {
+    if (!token) return;
+    try {
+      void fetch("/api/client/disconnect", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ clientId }),
+        keepalive: true,
+        cache: "no-store"
+      }).catch(() => {});
+    } catch {
+      /* ignore during page teardown */
+    }
+  }
 };

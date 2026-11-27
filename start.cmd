@@ -54,7 +54,7 @@ if errorlevel 1 (
   echo Nao foi possivel iniciar o aplicativo. Confira os erros acima.
   goto :error
 )
-echo O servidor sera iniciado em segundo plano. Use o atalho Postwoman - Iniciar nas proximas vezes.
+echo O servidor sera iniciado em segundo plano. Use o atalho Postwoman na area de trabalho nas proximas vezes.
 exit /b 0
 
 :error

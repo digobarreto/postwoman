@@ -34,7 +34,36 @@ function validToken(actual: string | undefined, expected: string): boolean {
   return received.length === wanted.length && timingSafeEqual(received, wanted);
 }
 
-export function createApp(storage: Storage, token: string, assetsDirectory: string, openExternal: (url: string) => Promise<void>) {
+export type AppOptions = {
+  autoStopOnClose?: boolean;
+  shutdownGraceMs?: number;
+};
+
+export function createApp(storage: Storage, token: string, assetsDirectory: string, openExternal: (url: string) => Promise<void>, options: AppOptions = {}) {
+  const autoStopOnClose = options.autoStopOnClose === true;
+  const shutdownGraceMs = options.shutdownGraceMs ?? 4000;
+  const activeClients = new Set<string>();
+  let shutdownTimer: NodeJS.Timeout | undefined;
+  const clearShutdownTimer = () => {
+    if (shutdownTimer !== undefined) {
+      clearTimeout(shutdownTimer);
+      shutdownTimer = undefined;
+    }
+  };
+  let server: ReturnType<typeof createServer>;
+  const triggerShutdown = () => {
+    clearShutdownTimer();
+    server.close();
+    server.closeAllConnections?.();
+  };
+  const scheduleShutdownIfIdle = () => {
+    if (!autoStopOnClose || activeClients.size > 0) return;
+    clearShutdownTimer();
+    shutdownTimer = setTimeout(() => {
+      shutdownTimer = undefined;
+      if (activeClients.size === 0) triggerShutdown();
+    }, shutdownGraceMs);
+  };
   const oauthContext = (state: State, collectionId: string) => ({
     globals: state.globals,
     collectionVariables: state.collections.find(c => c.id === collectionId)?.variables,
@@ -64,7 +93,7 @@ export function createApp(storage: Storage, token: string, assetsDirectory: stri
     storage.save(current);
     return current;
   };
-  const server = createServer(async (req, res) => {
+  server = createServer(async (req, res) => {
     try {
       const address = server.address();
       if (!address || typeof address === "string") { json(res, 503, { error: "Servidor indisponível." }); return; }
@@ -80,14 +109,23 @@ export function createApp(storage: Storage, token: string, assetsDirectory: stri
         if (req.method === "POST" && pathname === "/api/shutdown") {
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" });
           res.end(JSON.stringify({ ok: true }));
-          setImmediate(() => {
-            server.close();
-            server.closeAllConnections?.();
-          });
+          setImmediate(triggerShutdown);
           return;
         }
         if (req.method !== "POST" || !req.headers["content-type"]?.startsWith("application/json")) { json(res, 405, { error: "Método ou tipo de dados inválido." }); return; }
         const data = object(await body(req));
+        if (pathname === "/api/client/connect" || pathname === "/api/client/disconnect") {
+          if (typeof data.clientId !== "string" || data.clientId.length === 0 || data.clientId.length > 128) throw new Error("Identificador de cliente inválido.");
+          if (pathname === "/api/client/connect") {
+            activeClients.add(data.clientId);
+            clearShutdownTimer();
+          } else {
+            activeClients.delete(data.clientId);
+            if (activeClients.size === 0) scheduleShutdownIfIdle();
+          }
+          json(res, 200, { ok: true, clients: activeClients.size });
+          return;
+        }
         if (pathname === "/api/state") {
           const state = object(data.state);
           if (!["collections", "requests", "globals", "environments", "history"].every(key => Array.isArray(state[key])) || typeof state.activeEnvironmentId !== "string") throw new Error("Estado inválido.");
@@ -150,17 +188,22 @@ export function createApp(storage: Storage, token: string, assetsDirectory: stri
       }
       if (req.method !== "GET") { json(res, 405, { error: "Método não permitido." }); return; }
       let filename: string;
-      if (pathname === "/") filename = path.join(assetsDirectory, "index.html");
+      if (pathname === "/") {
+        clearShutdownTimer();
+        filename = path.join(assetsDirectory, "index.html");
+      }
       else if (/^\/assets\/[a-zA-Z0-9_.-]+\.(js|css)$/.test(pathname)) filename = path.join(assetsDirectory, pathname.slice(1));
-      else if (["/manifest.webmanifest", "/sw.js", "/offline.html", "/icon-192.png", "/icon-512.png"].includes(pathname)) filename = path.join(assetsDirectory, pathname.slice(1));
+      else if (["/manifest.webmanifest", "/sw.js", "/offline.html", "/icon-192.png", "/icon-512.png", "/icon.ico"].includes(pathname)) filename = path.join(assetsDirectory, pathname.slice(1));
+      else if (pathname === "/favicon.ico") filename = path.join(assetsDirectory, "icon.ico");
       else { json(res, 404, { error: "Página não encontrada." }); return; }
       const content = await fs.readFile(filename);
-      const contentType = filename.endsWith(".js") ? "text/javascript; charset=utf-8" : filename.endsWith(".css") ? "text/css; charset=utf-8" : filename.endsWith(".webmanifest") ? "application/manifest+json; charset=utf-8" : filename.endsWith(".png") ? "image/png" : filename.endsWith(".svg") ? "image/svg+xml" : "text/html; charset=utf-8";
+      const contentType = filename.endsWith(".js") ? "text/javascript; charset=utf-8" : filename.endsWith(".css") ? "text/css; charset=utf-8" : filename.endsWith(".webmanifest") ? "application/manifest+json; charset=utf-8" : filename.endsWith(".png") ? "image/png" : filename.endsWith(".ico") ? "image/x-icon" : filename.endsWith(".svg") ? "image/svg+xml" : "text/html; charset=utf-8";
       res.writeHead(200, { "Content-Type": contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });
       res.end(content);
     } catch (error) {
       json(res, 400, { error: error instanceof Error ? error.message : "Falha inesperada." });
     }
   });
+  server.on("close", clearShutdownTimer);
   return server;
 }

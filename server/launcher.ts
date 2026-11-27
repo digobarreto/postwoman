@@ -1,17 +1,36 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import path from "node:path";
 
 export type PwaShortcut = { shortcut: string; target: string; arguments: string };
 
+/** Computes the 32-letter Chrome Web App ID for a given URL origin using Chromium's double-SHA-256 algorithm. */
+export function computeChromePwaAppId(url: string): string {
+  const manifestId = `${new URL(url).origin}/`;
+  const inner = createHash("sha256").update(manifestId, "utf8").digest();
+  const outer = createHash("sha256").update(inner).digest();
+  const hex = outer.subarray(0, 16).toString("hex");
+  let appId = "";
+  for (const ch of hex) {
+    appId += String.fromCharCode(97 + Number.parseInt(ch, 16));
+  }
+  return appId;
+}
+
 export function selectPwaShortcut(shortcuts: PwaShortcut[], url: string): PwaShortcut | undefined {
   const expected = `${new URL(url).origin}/`;
+  const expectedAppId = computeChromePwaAppId(url);
   return shortcuts.find(item => {
     const executable = path.win32.basename(item.target).toLowerCase();
     if (!["chrome_proxy.exe", "chrome.exe"].includes(executable)) return false;
-    if (!/(?:^|\s)--app-id=[a-p]{32}(?:\s|$)/i.test(item.arguments)) return false;
+    const appIdMatch = /(?:^|\s)--app-id=([a-p]{32})(?:\s|$)/i.exec(item.arguments);
+    if (!appIdMatch) return false;
     const match = /(?:^|\s)--app-url=(?:"([^"]+)"|(\S+))/i.exec(item.arguments);
-    const appUrl = match?.[1] || match?.[2];
-    return appUrl === expected || appUrl === expected.slice(0, -1);
+    if (match) {
+      const appUrl = match[1] || match[2];
+      return appUrl === expected || appUrl === expected.slice(0, -1);
+    }
+    return appIdMatch[1].toLowerCase() === expectedAppId;
   });
 }
 
@@ -31,15 +50,43 @@ $programs = [Environment]::GetFolderPath('Programs')
 $desktop = [Environment]::GetFolderPath('Desktop')
 $paths = @(
   (Join-Path $desktop 'Postwoman.lnk'),
-  (Join-Path $programs 'Postwoman.lnk'),
-  (Join-Path $programs 'Chrome Apps\\Postwoman.lnk')
+  (Join-Path $programs 'Postwoman.lnk')
 )
+if (Test-Path -LiteralPath $programs -PathType Container) {
+  $paths += Get-ChildItem -LiteralPath $programs -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'Postwoman.lnk' }
+}
+$paths = $paths | Select-Object -Unique
 $shell = New-Object -ComObject WScript.Shell
 $items = @()
 foreach ($shortcut in $paths) {
   if (Test-Path -LiteralPath $shortcut -PathType Leaf) {
     $item = $shell.CreateShortcut($shortcut)
     $items += @{ shortcut = $shortcut; target = $item.TargetPath; arguments = $item.Arguments }
+  }
+}
+$chromeProxy = $null
+foreach ($dir in @($env:LOCALAPPDATA, $env:ProgramFiles, \${env:ProgramFiles(x86)})) {
+  if ($dir) {
+    foreach ($exe in @('chrome_proxy.exe', 'chrome.exe')) {
+      $candidate = Join-Path $dir ("Google\\Chrome\\Application\\" + $exe)
+      if (Test-Path -LiteralPath $candidate -PathType Leaf) { $chromeProxy = $candidate; break }
+    }
+  }
+  if ($chromeProxy) { break }
+}
+if ($chromeProxy -and $env:LOCALAPPDATA) {
+  $userData = Join-Path $env:LOCALAPPDATA 'Google\\Chrome\\User Data'
+  if (Test-Path -LiteralPath $userData -PathType Container) {
+    foreach ($profile in Get-ChildItem -LiteralPath $userData -Directory -ErrorAction SilentlyContinue) {
+      $webApps = Join-Path $profile.FullName 'Web Applications'
+      if (Test-Path -LiteralPath $webApps -PathType Container) {
+        foreach ($appDir in Get-ChildItem -LiteralPath $webApps -Directory -Filter '_crx_*' -ErrorAction SilentlyContinue) {
+          if ($appDir.Name -match '^_crx_([a-p]{32})$') {
+            $items += @{ shortcut = ''; target = $chromeProxy; arguments = "--profile-directory=""$($profile.Name)"" --app-id=$($Matches[1])" }
+          }
+        }
+      }
+    }
   }
 }
 ConvertTo-Json -Compress -InputObject @{ shortcuts = @($items) }
@@ -56,6 +103,19 @@ ConvertTo-Json -Compress -InputObject @{ shortcuts = @($items) }
 
 function openShortcut(shortcut: string): void {
   powershell("$ErrorActionPreference='Stop'; [Console]::InputEncoding=New-Object System.Text.UTF8Encoding($false); $path=[Console]::In.ReadToEnd(); Start-Process -FilePath $path -ErrorAction Stop", shortcut);
+}
+
+function openDirectPwa(target: string, rawArgs: string): void {
+  const profileMatch = /--profile-directory=(?:"([^"]+)"|(\S+))/i.exec(rawArgs);
+  const appIdMatch = /--app-id=([a-p]{32})/i.exec(rawArgs);
+  const args: string[] = [];
+  if (profileMatch) args.push(`--profile-directory=${profileMatch[1] || profileMatch[2]}`);
+  if (appIdMatch) args.push(`--app-id=${appIdMatch[1]}`);
+  const payload = JSON.stringify({ target, args });
+  powershell(
+    "$ErrorActionPreference='Stop'; [Console]::InputEncoding=New-Object System.Text.UTF8Encoding($false); $p=[Console]::In.ReadToEnd() | ConvertFrom-Json; Start-Process -FilePath $p.target -ArgumentList @($p.args) -ErrorAction Stop",
+    payload
+  );
 }
 
 export async function openChrome(url: string): Promise<void> {
@@ -90,7 +150,8 @@ export async function launchPostwoman(
 ): Promise<"pwa" | "browser"> {
   const shortcut = selectPwaShortcut(find(), url);
   if (shortcut) {
-    launch(shortcut.shortcut);
+    if (shortcut.shortcut) launch(shortcut.shortcut);
+    else openDirectPwa(shortcut.target, shortcut.arguments);
     return "pwa";
   }
   await openBrowser(url);

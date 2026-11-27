@@ -6,13 +6,13 @@ Cliente HTTP local para Windows, acessado pelo navegador. O aplicativo usa um se
 
 Requisitos: Windows, Node.js 22.12 ou superior e npm.
 
-Execute `start.cmd` para preparar o aplicativo e criar o atalho **Postwoman - Iniciar** na área de trabalho. Ele instala as dependências quando necessário, prepara o build e inicia o servidor local em segundo plano, sem manter o terminal aberto. Na primeira instalação é necessário acesso à internet. O Chrome precisa estar instalado.
+Execute `start.cmd` para preparar o aplicativo e criar o atalho único **Postwoman** na área de trabalho (com ícone transparente, que inicia o servidor e abre diretamente a janela da PWA quando instalada). Ele instala as dependências quando necessário, prepara o build e inicia o servidor local em segundo plano, sem manter o terminal aberto. Na primeira instalação é necessário acesso à internet. O Chrome precisa estar instalado.
 
-Nas próximas vezes, abra pelo atalho **Postwoman - Iniciar** ou pelo arquivo `start-hidden.vbs`: eles iniciam o servidor se necessário e abrem o aplicativo. O atalho original criado pelo Chrome não consegue iniciar o servidor sozinho; prefira o novo atalho. Quando o Chrome encontrar a PWA instalada para a mesma porta, abrirá sua janela própria; caso contrário abrirá o navegador para instalação. O servidor continua em segundo plano depois que a janela do aplicativo é fechada, até o encerramento da sessão do Windows. Falhas de inicialização são exibidas e registradas em `%APPDATA%\postgirl\startup.log`.
+Nas próximas vezes, abra pelo atalho **Postwoman** na área de trabalho ou pelo arquivo `start-hidden.vbs`: eles iniciam o servidor se necessário e abrem o aplicativo. Quando o Chrome encontrar a PWA instalada para a mesma porta, abrirá sua janela própria; caso contrário abrirá o navegador para instalação. Ao fechar a última aba ou janela da PWA do Postwoman, o servidor em segundo plano é encerrado automaticamente após alguns segundos (mantendo-se ativo em recarregamentos ou quando houver outras abas abertas). Para encerrar o servidor manualmente a qualquer momento, execute `stop.cmd` (ou `npm run stop`). Para manter o servidor sempre em segundo plano mesmo após fechar a janela, defina a variável de ambiente `POSTWOMAN_AUTO_STOP=0`. Falhas de inicialização são exibidas e registradas em `%APPDATA%\postgirl\startup.log`.
 
 ### Atualização automática via GitHub
 
-Se a pasta do projeto for um clone Git (`git clone ...`) conectado a um branch remoto no GitHub, o Postwoman verifica automaticamente se há novos commits ao ser aberto pelo atalho **Postwoman - Iniciar**, por `start-hidden.vbs` ou por `start.cmd`:
+Se a pasta do projeto for um clone Git (`git clone ...`) conectado a um branch remoto no GitHub, o Postwoman verifica automaticamente se há novos commits ao ser aberto pelo atalho **Postwoman**, por `start-hidden.vbs` ou por `start.cmd`:
 
 1. Executa `git fetch` (com timeout de 8 segundos por padrão) e compara com o branch remoto (`@{u}`).
 2. Se houver atualizações fast-forward (`git pull --ff-only`), baixa as alterações, executa `npm ci` quando `package.json` ou `package-lock.json` forem alterados, recompila com `npm run build` e reinicia automaticamente o servidor em segundo plano, se houver um ativo.
@@ -21,7 +21,7 @@ Se a pasta do projeto for um clone Git (`git clone ...`) conectado a um branch r
 
 ### Instalar como aplicativo
 
-Com o Postwoman aberto no Chrome, escolha **Instalar aplicativo**, quando esse botão aparecer, ou use a opção de instalar aplicativo no menu do navegador. Mantenha o atalho `Postwoman` criado pelo Chrome na área de trabalho ou no menu Iniciar: o iniciador o utiliza para abrir a janela própria. A detecção exige um atalho do Chrome que identifique o endereço local da PWA. Uma instalação anterior no Edge precisa ser instalada novamente no Chrome para abrir como aplicativo. Se a PWA for aberta diretamente com o servidor desligado, inicie-o pelo atalho **Postwoman - Iniciar**.
+Com o Postwoman aberto no Chrome, escolha **Instalar aplicativo**, quando esse botão aparecer, ou use a opção de instalar aplicativo no menu do navegador. Ao executar `start.cmd` (ou `create-shortcut.vbs`), o atalho único **Postwoman** na área de trabalho é configurado para iniciar o servidor e abrir a janela da PWA automaticamente, sem duplicidade de ícones. Uma instalação anterior no Edge precisa ser instalada novamente no Chrome para abrir como aplicativo.
 
 Após uma atualização da imagem do aplicativo, o navegador pode levar algum tempo para atualizar o ícone da PWA instalada. Se o ícone antigo permanecer, feche e reabra o aplicativo ou reinstale a PWA pelo navegador.
 

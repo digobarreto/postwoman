@@ -9,6 +9,20 @@ import { HTTP_METHODS, methodClass } from "./method";
 import { closeWorkspaceTabs, openWorkspaceTab, tabKey, type CollectionSubTab, type WorkspaceTab } from "./workspace-tabs";
 import { duplicateRequest, insertDuplicateRequest } from "./request-actions";
 import { summarizeCollection } from "./collection-overview";
+import {
+  clampEditorHeight,
+  clampSidebarWidth,
+  DEFAULT_EDITOR_HEIGHT,
+  DEFAULT_SIDEBAR_WIDTH,
+  EDITOR_HEIGHT_STORAGE_KEY,
+  MAX_EDITOR_HEIGHT,
+  MAX_SIDEBAR_WIDTH,
+  MIN_EDITOR_HEIGHT,
+  MIN_SIDEBAR_WIDTH,
+  SIDEBAR_WIDTH_STORAGE_KEY
+} from "./layout-resize";
+import { applyVariableEdit, resolveVariableInfo, type VariableScope } from "./variables";
+import { VariableHoverContext, VariableInput, VariablePopover, VariableText, VariableTextarea } from "./variable-fields";
 import "./style.css";
 
 const id = () => crypto.randomUUID();
@@ -32,16 +46,21 @@ function applyTheme(theme: Theme) {
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#131620" : "#ffffff");
 }
 
-function Rows<T extends Entry | Variable>({ rows, onChange, secrets = false }: { rows: T[]; onChange: (rows: T[]) => void; secrets?: boolean }) {
+function Rows<T extends Entry | Variable>({ rows, onChange, secrets = false, enableVariableHover = false }: { rows: T[]; onChange: (rows: T[]) => void; secrets?: boolean; enableVariableHover?: boolean }) {
   const update = (index: number, patch: Partial<T>) => onChange(rows.map((row, i) => i === index ? { ...row, ...patch } : row));
+  const KeyInput = enableVariableHover ? VariableInput : "input";
   return <div className="rows">
-    {rows.map((row, i) => <div className="row" key={row.id}>
-      <input aria-label="Ativo" type="checkbox" checked={row.enabled} onChange={e => update(i, { enabled: e.target.checked } as Partial<T>)} />
-      <input placeholder="Chave" value={row.key} onChange={e => update(i, { key: e.target.value } as Partial<T>)} />
-      <input placeholder="Valor" type={"secret" in row && row.secret ? "password" : "text"} value={row.value} onChange={e => update(i, { value: e.target.value } as Partial<T>)} />
-      {secrets && "secret" in row && <label><input type="checkbox" checked={row.secret} onChange={e => onChange(rows.map((item, n) => n === i ? { ...item, secret: e.target.checked } : item))} /> Segredo</label>}
-      <button onClick={() => onChange(rows.filter((_, n) => n !== i))}>Remover</button>
-    </div>)}
+    {rows.map((row, i) => {
+      const isSecret = "secret" in row && row.secret;
+      const ValueInput = enableVariableHover && !isSecret ? VariableInput : "input";
+      return <div className="row" key={row.id}>
+        <input aria-label="Ativo" type="checkbox" checked={row.enabled} onChange={e => update(i, { enabled: e.target.checked } as Partial<T>)} />
+        <KeyInput placeholder="Chave" value={row.key} onChange={e => update(i, { key: e.target.value } as Partial<T>)} />
+        <ValueInput placeholder="Valor" type={isSecret ? "password" : "text"} value={row.value} onChange={e => update(i, { value: e.target.value } as Partial<T>)} />
+        {secrets && "secret" in row && <label><input type="checkbox" checked={row.secret} onChange={e => onChange(rows.map((item, n) => n === i ? { ...item, secret: e.target.checked } : item))} /> Segredo</label>}
+        <button onClick={() => onChange(rows.filter((_, n) => n !== i))}>Remover</button>
+      </div>;
+    })}
     <button onClick={() => onChange([...rows, { id: id(), key: "", value: "", enabled: true, ...(secrets ? { secret: false } : {}) } as T])}>+ Adicionar</button>
   </div>;
 }
@@ -55,16 +74,16 @@ function AuthFields({ auth, onChange, onToken, busy, allowInherit = false, readO
       {auth.type === "unsupported" && <option value="unsupported" disabled>Não suportada: {auth.unsupportedType}</option>}
     </select>
     {auth.type === "unsupported" && <p>Esta autenticação não é suportada. Selecione outra antes de enviar.</p>}
-    {auth.type === "basic" && <div className="row"><input aria-label="Usuário" placeholder="Usuário" value={auth.username} onChange={e => update({ username: e.target.value })} /><input aria-label="Senha" type="password" placeholder="Senha" value={auth.password} onChange={e => update({ password: e.target.value })} /></div>}
+    {auth.type === "basic" && <div className="row"><VariableInput aria-label="Usuário" placeholder="Usuário" value={auth.username} onChange={e => update({ username: e.target.value })} /><input aria-label="Senha" type="password" placeholder="Senha" value={auth.password} onChange={e => update({ password: e.target.value })} /></div>}
     {auth.type === "bearer" && <input aria-label="Token" type="password" placeholder="Token" value={auth.token} onChange={e => update({ token: e.target.value })} />}
-    {auth.type === "apikey" && <div className="row"><input placeholder="Chave" value={auth.key} onChange={e => update({ key: e.target.value })} /><input type="password" placeholder="Valor" value={auth.value} onChange={e => update({ value: e.target.value })} /><select value={auth.location} onChange={e => update({ location: e.target.value as Auth["location"] })}><option value="header">Header</option><option value="query">Query</option></select></div>}
+    {auth.type === "apikey" && <div className="row"><VariableInput placeholder="Chave" value={auth.key} onChange={e => update({ key: e.target.value })} /><input type="password" placeholder="Valor" value={auth.value} onChange={e => update({ value: e.target.value })} /><select value={auth.location} onChange={e => update({ location: e.target.value as Auth["location"] })}><option value="header">Header</option><option value="query">Query</option></select></div>}
     {auth.type === "oauth2" && <div className="oauth">
       <div className="row"><select aria-label="Fluxo OAuth" value={auth.oauthFlow} onChange={e => update({ oauthFlow: e.target.value as Auth["oauthFlow"] })}><option value="client_credentials">Client Credentials</option><option value="authorization_code">Authorization Code + PKCE</option><option value="password">Password Credentials</option></select>
-      <input placeholder="Client ID" value={auth.clientId} onChange={e => update({ clientId: e.target.value })} /><input type="password" placeholder="Client secret (opcional)" value={auth.clientSecret} onChange={e => update({ clientSecret: e.target.value })} /></div>
-      {auth.oauthFlow === "authorization_code" && <input placeholder="URL de autorização" value={auth.authorizationUrl} onChange={e => update({ authorizationUrl: e.target.value })} />}
-      {auth.oauthFlow === "password" && <div className="row"><input aria-label="Usuário OAuth" placeholder="Usuário" value={auth.username} onChange={e => update({ username: e.target.value })} /><input aria-label="Senha OAuth" type="password" placeholder="Senha" value={auth.password} onChange={e => update({ password: e.target.value })} /></div>}
+      <VariableInput placeholder="Client ID" value={auth.clientId} onChange={e => update({ clientId: e.target.value })} /><input type="password" placeholder="Client secret (opcional)" value={auth.clientSecret} onChange={e => update({ clientSecret: e.target.value })} /></div>
+      {auth.oauthFlow === "authorization_code" && <VariableInput placeholder="URL de autorização" value={auth.authorizationUrl} onChange={e => update({ authorizationUrl: e.target.value })} />}
+      {auth.oauthFlow === "password" && <div className="row"><VariableInput aria-label="Usuário OAuth" placeholder="Usuário" value={auth.username} onChange={e => update({ username: e.target.value })} /><input aria-label="Senha OAuth" type="password" placeholder="Senha" value={auth.password} onChange={e => update({ password: e.target.value })} /></div>}
       <label>Autenticação do cliente <select aria-label="Autenticação do cliente OAuth" value={auth.oauthClientAuthentication ?? "body"} onChange={e => update({ oauthClientAuthentication: e.target.value as NonNullable<Auth["oauthClientAuthentication"]> })}><option value="body">No corpo</option><option value="header">Basic no cabeçalho</option></select></label>
-      <div className="row"><input placeholder="URL do token" value={auth.tokenUrl} onChange={e => update({ tokenUrl: e.target.value })} /><input placeholder="Escopo (opcional)" value={auth.scope} onChange={e => update({ scope: e.target.value })} /></div>
+      <div className="row"><VariableInput placeholder="URL do token" value={auth.tokenUrl} onChange={e => update({ tokenUrl: e.target.value })} /><VariableInput placeholder="Escopo (opcional)" value={auth.scope} onChange={e => update({ scope: e.target.value })} /></div>
       <label><input type="checkbox" checked={auth.oauthAutoToken ?? (auth.oauthFlow !== "authorization_code")} onChange={e => update({ oauthAutoToken: e.target.checked })} /> Obter token automaticamente ao enviar, quando ausente ou expirado</label>
       <div className="row"><input type="password" placeholder="Token de acesso" value={auth.token} onChange={e => update({ token: e.target.value, oauthExpiresAt: undefined, oauthTokenContext: undefined })} />{onToken && <button disabled={busy} onClick={onToken}>Obter token</button>}</div>
       {auth.oauthFlow === "authorization_code" && <p>Configure no provedor o callback localhost com porta dinâmica. A autorização expira em 2 minutos.</p>}
@@ -95,24 +114,123 @@ function App() {
   const [deleteCollectionId, setDeleteCollectionId] = useState<string | null>(null);
   const [deleteRequestId, setDeleteRequestId] = useState<string | null>(null);
   const [authSaveStatus, setAuthSaveStatus] = useState<AutoSaveStatus>("idle");
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+      return raw ? clampSidebarWidth(Number(raw), typeof window !== "undefined" ? window.innerWidth : undefined) : DEFAULT_SIDEBAR_WIDTH;
+    } catch {
+      return DEFAULT_SIDEBAR_WIDTH;
+    }
+  });
+  const [editorHeight, setEditorHeight] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem(EDITOR_HEIGHT_STORAGE_KEY);
+      return raw ? clampEditorHeight(Number(raw)) : DEFAULT_EDITOR_HEIGHT;
+    } catch {
+      return DEFAULT_EDITOR_HEIGHT;
+    }
+  });
+  const [resizing, setResizing] = useState<"col" | "row" | null>(null);
+  const [hoveredVar, setHoveredVar] = useState<{ key: string; rect: DOMRect } | null>(null);
+  const [editingVar, setEditingVar] = useState(false);
 
   const latestStateRef = useRef<State | null>(null);
   const authAutoSaveTimerRef = useRef<number | null>(null);
   const authSaveInFlightRef = useRef<Promise<void> | null>(null);
   const authSaveDirtyRef = useRef(false);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const hoverCloseTimerRef = useRef<number | null>(null);
+  const hoverActiveRef = useRef(false);
+  const editingVarRef = useRef(false);
+  editingVarRef.current = editingVar;
   latestStateRef.current = state;
 
   const activeWorkspaceTab = openTabs.find(t => tabKey(t) === activeTabKey) ?? null;
   const selected = activeWorkspaceTab?.kind === "request" ? activeWorkspaceTab.id : "";
   const activeCollectionId = activeWorkspaceTab?.kind === "collection" ? activeWorkspaceTab.collectionId : "";
+  const currentCollectionId = state?.requests.find(r => r.id === selected)?.collectionId ?? (activeCollectionId || undefined);
   const response = responses[selected] ?? null;
   const editorTab = editorTabs[selected] ?? "params";
   const formattedResponse = useMemo(() => response ? formatResponseBody(response.body) : "", [response]);
+
+  const clearHoverCloseTimer = () => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  };
+
+  const scheduleHoverClose = () => {
+    if (editingVarRef.current) return;
+    clearHoverCloseTimer();
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      if (!hoverActiveRef.current && !editingVarRef.current) {
+        setHoveredVar(null);
+      }
+    }, 220);
+  };
+
+  const variableHoverCtx = useMemo(() => ({
+    resolve: (key: string) =>
+      latestStateRef.current
+        ? resolveVariableInfo(key, latestStateRef.current, currentCollectionId)
+        : { key, found: false, enabled: false, value: "", secret: false },
+    onTokenHover: (key: string, rect: DOMRect) => {
+      hoverActiveRef.current = true;
+      clearHoverCloseTimer();
+      if (editingVarRef.current) return;
+      setHoveredVar(current => {
+        if (current && current.key === key && Math.abs(current.rect.left - rect.left) < 2 && Math.abs(current.rect.top - rect.top) < 2) {
+          return current;
+        }
+        return { key, rect };
+      });
+    },
+    onTokenLeave: () => {
+      hoverActiveRef.current = false;
+      scheduleHoverClose();
+    }
+  }), [state, currentCollectionId]);
 
   useEffect(() => {
     applyTheme(theme);
     try { localStorage.setItem(THEME_STORAGE_KEY, theme); } catch { /* ignore */ }
   }, [theme]);
+
+  useEffect(() => {
+    try { localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidth)); } catch { /* ignore */ }
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    try { localStorage.setItem(EDITOR_HEIGHT_STORAGE_KEY, String(editorHeight)); } catch { /* ignore */ }
+  }, [editorHeight]);
+
+  useEffect(() => {
+    const onResize = () => setSidebarWidth(current => clampSidebarWidth(current, window.innerWidth));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    if (!hoveredVar) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setEditingVar(false);
+        setHoveredVar(null);
+      }
+    };
+    const onMouseDown = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest(".var-popover")) return;
+      setEditingVar(false);
+      setHoveredVar(null);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onMouseDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onMouseDown);
+    };
+  }, [hoveredVar]);
 
   useEffect(() => {
     api.read().then(initial => {
@@ -161,9 +279,57 @@ function App() {
 
   useEffect(() => () => {
     if (authAutoSaveTimerRef.current !== null) window.clearTimeout(authAutoSaveTimerRef.current);
+    clearHoverCloseTimer();
+    dragCleanupRef.current?.();
   }, []);
 
   if (!state) return <main>{message || "Carregando..."}</main>;
+
+  const startSidebarResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    dragCleanupRef.current?.();
+    const startX = event.clientX;
+    const startWidth = sidebarWidth;
+    setResizing("col");
+    const onMove = (moveEvent: PointerEvent) => {
+      setSidebarWidth(clampSidebarWidth(startWidth + (startX - moveEvent.clientX), window.innerWidth));
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      dragCleanupRef.current = null;
+      setResizing(null);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    dragCleanupRef.current = onUp;
+  };
+
+  const startPanelResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    dragCleanupRef.current?.();
+    const startY = event.clientY;
+    const startHeight = editorHeight;
+    setResizing("row");
+    const onMove = (moveEvent: PointerEvent) => {
+      setEditorHeight(clampEditorHeight(startHeight + (moveEvent.clientY - startY)));
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      dragCleanupRef.current = null;
+      setResizing(null);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    dragCleanupRef.current = onUp;
+  };
 
   const item = state.requests.find(r => r.id === selected);
   const activeCollection = state.collections.find(c => c.id === activeCollectionId);
@@ -459,9 +625,30 @@ function App() {
     })}
   </>;
 
-  return <div className={`app${busy ? " busy" : ""}`}>
+  const handleSaveHoveredVariable = async ({ value, scope, secret }: { value: string; scope: VariableScope; secret: boolean }) => {
+    if (!hoveredVar || !latestStateRef.current) return;
+    const resolved = resolveVariableInfo(hoveredVar.key, latestStateRef.current, collection?.id);
+    cancelPendingAuthAutoSave();
+    await waitForInFlightAuthSave();
+    const base = latestStateRef.current;
+    const nextState = applyVariableEdit(base, {
+      key: hoveredVar.key,
+      value,
+      scope,
+      collectionId: collection?.id,
+      variableId: resolved.found ? resolved.variableId : undefined,
+      secret,
+      createId: id
+    });
+    await api.save(nextState);
+    latestStateRef.current = nextState;
+    setState(nextState);
+    setEditingVar(false);
+  };
+
+  return <VariableHoverContext.Provider value={variableHoverCtx}><div className={`app${busy ? " busy" : ""}${resizing === "col" ? " resizing-col" : resizing === "row" ? " resizing-row" : ""}`} style={{ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties}>
     <header className="topbar">
-      <div className="brand"><img src="/icon-192.png?v=2" alt="" /><h1>Postwoman</h1><span className="brand-divider" /><span className="workspace-label">Workspace local</span></div>
+      <div className="brand"><img src="/icon-192.png?v=3" alt="" /><h1>Postwoman</h1><span className="brand-divider" /><span className="workspace-label">Workspace local</span></div>
       <div className="top-actions">
         <span className="local-badge"><span /> Dados locais</span>
         {installPrompt && <button className="install-button" onClick={() => action(async () => { await installPrompt.prompt(); await installPrompt.userChoice; setInstallPrompt(null); })}>Instalar aplicativo</button>}
@@ -554,6 +741,31 @@ function App() {
         </div>
       </section>)}
     </aside>
+    <div
+      className={`sidebar-resizer${resizing === "col" ? " dragging" : ""}`}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Redimensionar painel de collections"
+      aria-valuemin={MIN_SIDEBAR_WIDTH}
+      aria-valuemax={MAX_SIDEBAR_WIDTH}
+      aria-valuenow={sidebarWidth}
+      tabIndex={0}
+      title="Arraste para redimensionar (duplo clique para restaurar)"
+      onPointerDown={startSidebarResize}
+      onDoubleClick={() => setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)}
+      onKeyDown={event => {
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          setSidebarWidth(w => clampSidebarWidth(w + 20, window.innerWidth));
+        } else if (event.key === "ArrowRight") {
+          event.preventDefault();
+          setSidebarWidth(w => clampSidebarWidth(w - 20, window.innerWidth));
+        } else if (event.key === "Home") {
+          event.preventDefault();
+          setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+        }
+      }}
+    />
     <main className="workspace">
       <div className="workspace-bar"><nav className="request-tabs" aria-label="Abas de requisições">
         {openTabs.map(entry => {
@@ -652,7 +864,7 @@ function App() {
                   <strong className={methodClass(r.method)}>{r.method}</strong>
                   <span className="overview-request-name">{r.name || "Sem nome"}</span>
                   {r.folder && <span className="overview-request-folder">{r.folder}</span>}
-                  <span className="overview-request-url">{r.url || "Sem URL"}</span>
+                  {r.url ? <VariableText className="overview-request-url" text={r.url} /> : <span className="overview-request-url">Sem URL</span>}
                 </button>)}
               </div> : <div className="overview-empty">
                 <p className="setting-note">Nenhuma requisição nesta collection ainda.</p>
@@ -690,12 +902,12 @@ function App() {
         </>;
       })() : item ? <>
         <div className="editor-heading"><div><span className="eyebrow">REQUISIÇÃO REST</span><div className="row request-meta"><input aria-label="Nome da requisição" value={item.name} onChange={e => updateRequest({ name: e.target.value })} /><select aria-label="Pasta" value={item.folder} onChange={e => updateRequest({ folder: e.target.value })}><option value="">Raiz da collection</option>{collection && folderPaths(buildFolderTree(collection.folders, state.requests.filter(r => r.collectionId === collection.id))).map(folder => <option key={folder} value={folder}>{folder}</option>)}</select></div></div><div className="editor-heading-actions"><button type="button" className="subtle-button" onClick={() => handleDuplicateRequest(item)}>Duplicar</button><button type="button" className="subtle-button danger-text" onClick={() => setDeleteRequestId(item.id)}>Excluir</button></div></div>
-        <div className="row request-url"><select aria-label="Método" className={methodClass(item.method)} value={item.method} onChange={e => updateRequest({ method: e.target.value })}>{HTTP_METHODS.map(m => <option key={m} value={m} className={methodClass(m)}>{m}</option>)}{!HTTP_METHODS.includes(item.method as (typeof HTTP_METHODS)[number]) && <option value={item.method} className={methodClass(item.method)}>{item.method}</option>}</select><input placeholder="https://exemplo.com/api" value={item.url} onChange={e => updateRequest({ url: e.target.value })} /><button className="primary" disabled={busy} onClick={send}>{sending ? "Enviando..." : "Enviar"}</button></div>
+        <div className="row request-url"><select aria-label="Método" className={methodClass(item.method)} value={item.method} onChange={e => updateRequest({ method: e.target.value })}>{HTTP_METHODS.map(m => <option key={m} value={m} className={methodClass(m)}>{m}</option>)}{!HTTP_METHODS.includes(item.method as (typeof HTTP_METHODS)[number]) && <option value={item.method} className={methodClass(item.method)}>{item.method}</option>}</select><VariableInput placeholder="https://exemplo.com/api" value={item.url} onChange={e => updateRequest({ url: e.target.value })} /><button className="primary" disabled={busy} onClick={send}>{sending ? "Enviando..." : "Enviar"}</button></div>
         {state.settings?.skipTlsVerification && <p className="tls-warning">Verificação do certificado TLS desativada globalmente.</p>}
         <nav className="editor-tabs" aria-label="Configuração da requisição">{([["params", "Parâmetros"], ["body", "Body"], ["headers", "Headers"], ["auth", "Autenticação"]] as const).map(([key, label]) => <button key={key} className={editorTab === key ? "active" : ""} aria-pressed={editorTab === key} onClick={() => setEditorTabs(current => ({ ...current, [selected]: key }))}>{label}</button>)}</nav>
-        <div className="editor-panel" hidden={editorTab !== "params"}><h3>Parâmetros de consulta</h3><Rows rows={item.params} onChange={params => updateRequest({ params })} /></div>
-        <div className="editor-panel" hidden={editorTab !== "headers"}><h3>Headers</h3><Rows rows={item.headers} onChange={headers => updateRequest({ headers })} /></div>
-        <div className="editor-panel" hidden={editorTab !== "auth"}>
+        <div className="editor-panel" style={{ minHeight: editorHeight }} hidden={editorTab !== "params"}><h3>Parâmetros de consulta</h3><Rows rows={item.params} enableVariableHover onChange={params => updateRequest({ params })} /></div>
+        <div className="editor-panel" style={{ minHeight: editorHeight }} hidden={editorTab !== "headers"}><h3>Headers</h3><Rows rows={item.headers} enableVariableHover onChange={headers => updateRequest({ headers })} /></div>
+        <div className="editor-panel" style={{ minHeight: editorHeight }} hidden={editorTab !== "auth"}>
           <div className="auth-panel-header"><h3>Autenticação</h3>{renderAuthSaveStatus()}</div>
           <AuthFields
             auth={item.auth}
@@ -713,21 +925,50 @@ function App() {
           />
           {item.auth.type === "inherit" && (collection ? <div className="inherited-auth"><p>Autenticação herdada de {collection.name}.</p><AuthFields auth={collection.auth ?? newAuth()} busy={busy} readOnly onChange={() => {}} /><button onClick={() => openCollectionTab(collection.id, "auth")}>Editar autorização da collection</button></div> : <p>Collection não encontrada.</p>)}
         </div>
-        <div className="editor-panel" hidden={editorTab !== "body"}><h3>Corpo da requisição</h3><select value={item.bodyType} onChange={e => updateRequest({ bodyType: e.target.value as RequestItem["bodyType"] })}><option value="none">Nenhum</option><option value="json">JSON</option><option value="text">Texto</option><option value="urlencoded">URL encoded</option><option value="formdata">Form-data</option></select>
-        {(item.bodyType === "json" || item.bodyType === "text") && <textarea aria-label="Body" value={item.body} onChange={e => updateRequest({ body: e.target.value })} />}
+        <div className="editor-panel" style={{ minHeight: editorHeight }} hidden={editorTab !== "body"}><h3>Corpo da requisição</h3><select value={item.bodyType} onChange={e => updateRequest({ bodyType: e.target.value as RequestItem["bodyType"] })}><option value="none">Nenhum</option><option value="json">JSON</option><option value="text">Texto</option><option value="urlencoded">URL encoded</option><option value="formdata">Form-data</option></select>
+        {(item.bodyType === "json" || item.bodyType === "text") && <VariableTextarea aria-label="Body" value={item.body} onChange={e => updateRequest({ body: e.target.value })} />}
         {(item.bodyType === "formdata" || item.bodyType === "urlencoded") && <div>{item.form.map((field, i) => <div className="row" key={field.id}>
           <input type="checkbox" aria-label="Ativo" checked={field.enabled} onChange={e => updateRequest({ form: item.form.map((f, n) => n === i ? { ...f, enabled: e.target.checked } : f) })} />
-          <input placeholder="Chave" value={field.key} onChange={e => updateRequest({ form: item.form.map((f, n) => n === i ? { ...f, key: e.target.value } : f) })} />
-          <input placeholder={field.file ? "Selecione um arquivo" : "Valor"} readOnly={!!field.file} value={field.value} onChange={e => updateRequest({ form: item.form.map((f, n) => n === i ? { ...f, value: e.target.value } : f) })} />
+          <VariableInput placeholder="Chave" value={field.key} onChange={e => updateRequest({ form: item.form.map((f, n) => n === i ? { ...f, key: e.target.value } : f) })} />
+          {field.file ? (
+            <input placeholder="Selecione um arquivo" readOnly value={field.value} onChange={e => updateRequest({ form: item.form.map((f, n) => n === i ? { ...f, value: e.target.value } : f) })} />
+          ) : (
+            <VariableInput placeholder="Valor" value={field.value} onChange={e => updateRequest({ form: item.form.map((f, n) => n === i ? { ...f, value: e.target.value } : f) })} />
+          )}
           {item.bodyType === "formdata" && <label><input type="checkbox" checked={!!field.file} onChange={e => updateRequest({ form: item.form.map((f, n) => n === i ? { ...f, file: e.target.checked } : f) })} /> Arquivo</label>}
           {item.bodyType === "formdata" && field.file && <label className="file-button">Selecionar<input type="file" aria-label={`Selecionar arquivo ${field.key}`} onChange={e => { const file = e.target.files?.[0]; if (file) { setFiles({ ...files, [field.id]: file }); updateRequest({ form: item.form.map((f, n) => n === i ? { ...f, value: file.name } : f) }); } }} /></label>}
           <button onClick={() => updateRequest({ form: item.form.filter((_, n) => n !== i) })}>Remover</button>
         </div>)}<button onClick={() => updateRequest({ form: [...item.form, { id: id(), key: "", value: "", enabled: true }] })}>+ Adicionar</button></div>}
         </div>
+        <div
+          className={`panel-resizer${resizing === "row" ? " dragging" : ""}`}
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Redimensionar área da requisição e resposta"
+          aria-valuemin={MIN_EDITOR_HEIGHT}
+          aria-valuemax={MAX_EDITOR_HEIGHT}
+          aria-valuenow={editorHeight}
+          tabIndex={0}
+          title="Arraste para redimensionar (duplo clique para restaurar)"
+          onPointerDown={startPanelResize}
+          onDoubleClick={() => setEditorHeight(DEFAULT_EDITOR_HEIGHT)}
+          onKeyDown={event => {
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              setEditorHeight(h => clampEditorHeight(h + 20));
+            } else if (event.key === "ArrowUp") {
+              event.preventDefault();
+              setEditorHeight(h => clampEditorHeight(h - 20));
+            } else if (event.key === "Home") {
+              event.preventDefault();
+              setEditorHeight(DEFAULT_EDITOR_HEIGHT);
+            }
+          }}
+        />
         <section className="response-panel"><div className="response-heading"><h2>Resposta</h2>{response && <div className="response-actions"><span className="response-status">{response.status} {response.statusText} <span>·</span> {response.duration} ms</span><button onClick={() => action(async () => { if (!navigator.clipboard) throw new Error("Área de transferência indisponível neste navegador."); await navigator.clipboard.writeText(formattedResponse); setMessage("Conteúdo da resposta copiado."); })}>Copiar conteúdo</button></div>}</div>
           {sending ? <div className="response-empty" role="status"><span className="loading-spinner" aria-hidden="true" /><strong>Enviando requisição...</strong><p>Aguardando resposta do servidor.</p></div> : response ? <><details><summary>Headers da resposta</summary><pre>{response.headers.map(([k, v]) => `${k}: ${v}`).join("\n")}</pre></details><pre className="response-body" aria-label="Corpo da resposta">{formattedResponse}</pre></> : <div className="response-empty"><span className="response-symbol">↗</span><strong>Pronto para enviar</strong><p>Envie uma requisição para visualizar a resposta aqui.</p></div>}
         </section>
-      </> : <div className="empty"><img className="welcome-icon" src="/icon-512.png?v=2" alt="" /><span className="eyebrow">SEU WORKSPACE DE API</span><h2>Suas APIs, no seu computador.</h2><p>Organize, envie e explore suas requisições em um só lugar.</p></div>}
+      </> : <div className="empty"><img className="welcome-icon" src="/icon-512.png?v=3" alt="" /><span className="eyebrow">SEU WORKSPACE DE API</span><h2>Suas APIs, no seu computador.</h2><p>Organize, envie e explore suas requisições em um só lugar.</p></div>}
       </div>
     </main>
     <footer className="statusbar"><span><span className="status-dot" /> Servidor local</span><span>Postwoman · workspace privado · Desenvolvido por Rodrigo Barreto</span></footer>
@@ -751,7 +992,35 @@ function App() {
         </div>
       </div>
     </div>}
-  </div>;
+    {hoveredVar && <VariablePopover
+      variable={resolveVariableInfo(hoveredVar.key, state, collection?.id)}
+      anchorRect={hoveredVar.rect}
+      editing={editingVar}
+      hasActiveEnvironment={!!activeEnvironment}
+      activeEnvironmentName={activeEnvironment?.name}
+      hasCollection={!!collection}
+      collectionName={collection?.name}
+      defaultCreateScope={activeEnvironment ? "environment" : collection ? "collection" : "global"}
+      onStartEdit={() => {
+        clearHoverCloseTimer();
+        setEditingVar(true);
+      }}
+      onCancelEdit={() => setEditingVar(false)}
+      onSave={handleSaveHoveredVariable}
+      onMouseEnter={() => {
+        hoverActiveRef.current = true;
+        clearHoverCloseTimer();
+      }}
+      onMouseLeave={() => {
+        hoverActiveRef.current = false;
+        scheduleHoverClose();
+      }}
+      onClose={() => {
+        setEditingVar(false);
+        setHoveredVar(null);
+      }}
+    />}
+  </div></VariableHoverContext.Provider>;
 }
 
 applyTheme(readInitialTheme());
